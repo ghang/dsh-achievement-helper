@@ -8,15 +8,20 @@ import { once } from 'node:events';
 
 const target = process.env.JOURNAL_ARTIFACT ? new URL(`file://${process.env.JOURNAL_ARTIFACT}/lib/index.mjs`) : new URL('../src/index.mjs', import.meta.url);
 const { createAchievementJournal } = await import(target);
+// Stand-in for DSH webServer admission: every browser login is its own owner Peer.
+const peerOf = req => {
+  const id = req.headers['x-fixture-peer'];
+  if (!id) return undefined;
+  return { id: id === 'browser' ? 'login-peer-123' : id, principal: { kind: { model: 'agent', 'api-operator': 'guest' }[id] ?? 'owner' } };
+};
 
 test('display renaming requires the owner browser, retains real progress and remains isolated in debug copies', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'achievement-rename-http-')), file = join(dir, 'journal.json'); let handler;
+  const dir = await mkdtemp(join(tmpdir(), 'achievement-rename-http-')), file = join(dir, 'journal.json'), routes = [];
   const ctx = { sessions: {}, logger: { warn() {} }, on: () => () => {},
-    webServer: { register(route) { handler = route.handler; return () => {}; } },
-    connection: { browserPeer: { id: 'browser' }, admit(req) { return req.headers['x-fixture-peer'] ? { peer: { id: req.headers['x-fixture-peer'] } } : { rejection: 401 }; } },
+    webServer: { register(route) { routes.push(route); return () => {}; } },
   };
   const service = await createAchievementJournal(ctx, { statePath: file, collect: false, registerTools: false });
-  const server = createServer((req, res) => void handler(req, res)); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const server = createServer((req, res) => void routes[0].handler(req, res, peerOf(req))); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}/dsh-achievement-helper/api`;
   const request = (path, body, scope, headers = {}) => fetch(base + path, {
@@ -32,8 +37,10 @@ test('display renaming requires the owner browser, retains real progress and rem
   assert.ok(achievement);
   const input = { requestId: 'rename-owned-achievement', expectedRevision: before.revision, kind: 'achievement', id: achievement.id, name: '我的第一步' };
   const originalBytes = await readFile(file);
+  assert.equal(routes.length, 2); for (const route of routes) assert.equal(route.auth, 'required');
   assert.equal((await fetch(base + '/rename', { method: 'POST' })).status, 401);
-  assert.equal((await request('/rename', input, undefined, { 'x-fixture-peer': 'model' })).status, 403);
+  for (const peer of ['model', 'api-operator']) assert.equal((await request('/rename', input, undefined, { 'x-fixture-peer': peer })).status, 403);
+  assert.equal((await request('/state', undefined, undefined, { 'x-fixture-peer': 'login-peer-123' })).status, 200);
   assert.equal((await request('/rename', input, undefined, { origin: 'https://other.invalid' })).status, 403);
   assert.equal((await request('/rename', input, undefined, { 'sec-fetch-site': 'cross-site' })).status, 403);
   assert.deepEqual(await readFile(file), originalBytes);

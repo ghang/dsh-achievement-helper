@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Context } from '@deepseek-ai/cordis';
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm';
-import Sessions from '@deepseek-ai/dsh-session';
+import SessionData from '@deepseek-ai/dsh-session-data-persisted';
+import Sessions from '@deepseek-ai/dsh-session-store';
 import Projections from '@deepseek-ai/dsh-session-projection';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
+import * as NativeTools from '@deepseek-ai/dsh-tool-registry-native';
 import Agents from '@deepseek-ai/dsh-agent';
 import AgentLoop from '@deepseek-ai/dsh-agent-loop';
 import { DeepSeekAdapter, resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek';
@@ -44,11 +46,13 @@ test('native AgentLoop → real tools → journal: model config, file sequence, 
     { calls: [{ id: 'present', name: 'present', input: { files: [{ path: 'fixture.ts' }] } }] },
     { text: 'Synthetic work finished.' },
   ];
-  const upstream = await fakeUpstream(script); const ctx = new Context(); let service;
-  t.after(async () => { await service?.dispose(); await ctx.fiber.dispose(); await upstream.close(); await rm(dir, { recursive: true, force: true }); });
-  for (const plugin of [Llm, Sessions, Projections]) await ctx.plugin(plugin);
+  const upstream = await fakeUpstream(script); const ctx = new Context(); let service, handle;
+  t.after(async () => { await handle?.dispose(); await service?.dispose(); await ctx.fiber.dispose(); await upstream.close(); await rm(dir, { recursive: true, force: true }); });
+  for (const plugin of [Llm, SessionData, Sessions, Projections]) await ctx.plugin(plugin);
   await ctx.plugin(SystemPrompt, { personaPrefix: 'Synthetic local integration.' });
-  for (const plugin of [Tools, Agents]) await ctx.plugin(plugin);
+  await ctx.plugin(Tools);
+  await ctx.plugin(NativeTools);
+  await ctx.plugin(Agents);
   await ctx.plugin(AgentLoop, { agents: [] });
   for (const plugin of [FsLocal, WorkingDirectory, ToolFs]) await ctx.plugin(plugin);
   await ctx.plugin(Present, { maxFiles: 8 });
@@ -61,7 +65,12 @@ test('native AgentLoop → real tools → journal: model config, file sequence, 
   service = await createAchievementJournal(ctx, { statePath: join(dir, 'journal/state.json'), registerHttp: false });
   const debugScope = await service.debug.start();
   const debugBaseline = service.debug.get(debugScope.token).snapshot();
-  const agent = await ctx.agentLoop.create('synthetic-achievement', { provider: 'deepseek-official', model: 'deepseek-flash' }, { cwd: dir });
+  handle = await ctx.agents.create({
+    sessionId: 'synthetic-achievement',
+    meta: { cwd: dir },
+    agentOptions: { provider: 'deepseek-official', model: 'deepseek-flash' },
+  });
+  const agent = handle.agent;
   agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Synthetic configure and edit workflow.' }] }));
   await agent.whenIdle();
   await eventually(() => service.snapshot().totals.turns === 1);

@@ -9,7 +9,11 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Context } from '@deepseek-ai/cordis';
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm';
-import Sessions from '@deepseek-ai/dsh-session';
+import { buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session';
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
+import SessionData from '@deepseek-ai/dsh-session-data-persisted';
+import Projections from '@deepseek-ai/dsh-session-projection';
+import Sessions from '@deepseek-ai/dsh-session-store';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools';
 import { DeepSeekAdapter, resolveAdapterOptions } from '@deepseek-ai/dsh-llm-deepseek';
@@ -96,7 +100,8 @@ async function fixture(t, { gated = false, reply = { definitions: [generated] } 
     await upstream.close();
     await rm(directory, { recursive: true, force: true });
   });
-  for (const plugin of [Llm, Sessions]) await realCtx.plugin(plugin);
+  // SystemPrompt (and therefore Tools) requires sessionProjections in DSH 0.4.
+  for (const plugin of [Llm, SessionData, Sessions, Projections]) await realCtx.plugin(plugin);
   await realCtx.plugin(SystemPrompt, { personaPrefix: 'Synthetic main-session fixture.' });
   await realCtx.plugin(Tools);
   realCtx.llm.registerAdapter(['deepseek-official'], new DeepSeekAdapter({
@@ -110,7 +115,10 @@ async function fixture(t, { gated = false, reply = { definitions: [generated] } 
     parameters: {}, output: { schema: { type: 'json' }, render: () => [] },
     execute: async () => { throw new Error('Auxiliary generation must never call main-session tools'); },
   }));
-  const session = realCtx.sessions.create(input.sessionId);
+  const log = checkSessionLog(input.sessionId, buildSessionHeader(input.sessionId), undefined, undefined, 'snapshot');
+  const session = realCtx.sessions.prepare(new ArraySessionData(log, realCtx.sessionData), { mode: 'create' });
+  realCtx.sessions.enter(session);
+  realCtx.sessions.announce(session); // A store-owned session rejects appends until announced.
   session.append('user/message', createUserMessage({
     source: { kind: 'user' }, content: [{ type: 'text', text: mainPrompt }],
   }), { surfaceOp: 'append' });
@@ -263,7 +271,7 @@ test('journals in the same directory isolate generation receipts and request ide
     await realCtx.fiber.dispose(); await upstream.close();
     await rm(directory, { recursive: true, force: true });
   });
-  for (const plugin of [Llm, Sessions]) await realCtx.plugin(plugin);
+  for (const plugin of [Llm, SessionData, Sessions]) await realCtx.plugin(plugin);
   realCtx.llm.registerAdapter(['deepseek-official'], new DeepSeekAdapter({
     options: () => resolveAdapterOptions({ baseURL: upstream.url, retryPolicy: { mode: 'normal', maxRetries: 0 } }),
     resolveAuth: async () => ({ headers: { 'x-api-key': 'synthetic-only' } }),

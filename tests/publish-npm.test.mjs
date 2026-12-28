@@ -8,7 +8,7 @@ const manifest = () => ({ name: PACKAGE, version, repository: { url: `git+https:
 const metadata = () => ({ ...manifest(), dist: { shasum: hash(bytes, 'sha1'), integrity: 'sha512-' + hash(bytes, 'sha512', 'base64'), tarball: `https://registry.npmjs.org/${PACKAGE}/-/${PACKAGE}-${version}.tgz` } });
 const release = () => ({ tag_name: tag, draft: false, prerelease: false, published_at: '2026-10-29T00:00:00Z', assets: [`${PACKAGE}-${version}.tgz`, `${PACKAGE}.tgz`, 'SHA256SUMS'].map((name, index) => ({ id: index + 1, name, state: 'uploaded', digest: 'sha256:' + hash(bytes), size: bytes.length, browser_download_url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${name}` })) });
 const run = () => ({ head_sha: commit, status: 'completed', conclusion: 'success', event: 'push', path: '.github/workflows/check.yml', repository: { full_name: REPOSITORY }, head_repository: { full_name: REPOSITORY } });
-const jobs = () => ['check (22.19.0)', 'check (24.18.1)'].map(name => ({ name, status: 'completed', conclusion: 'success' }));
+const jobs = () => ['check (24.22.3)', 'check (26.13.1)'].map(name => ({ name, status: 'completed', conclusion: 'success' }));
 
 test('only exact package, repository, public target and safe version tags are accepted', () => {
   assert.equal(versionFromTag(tag), version); assert.equal(versionFromTag('v0.2.3-rc.1'), '0.2.3-rc.1');

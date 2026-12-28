@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+Support DSH 0.3 and 0.4 (`engines.dsh` is now `>=0.3.0-rc.1 <0.5.0-0`), using
+0.4.0-rc.1 as the development baseline. Require Node `^24.22.3 || >=26.13.1` and
+develop against React 19. Fix browser requests being refused with 403 on these
+hosts: each browser login now has its own Peer, so the previous comparison with
+one fixed browser Peer never matched. Both API routes register with the host web
+server as `auth: 'required'` and accept only a Peer whose principal is the owner.
+Cross-site, origin, content-type, body-size and debug-scope checks are unchanged.
+Run CI on Node 24.22.3 and 26.13.1, and check the declared DSH range with the
+host's own compatibility evaluator before packaging. DSH 0.2 hosts should stay
+on 0.2.2. No stored-data, model-tool or legacy-route changes.
+
 ## 0.2.2
 
 Add a GitHub Actions workflow for npm trusted publishing. It publishes the frozen

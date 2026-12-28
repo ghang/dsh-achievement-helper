@@ -8,26 +8,31 @@ import { createServer } from 'node:http';
 import { spawnSync } from 'node:child_process';
 const source = process.env.JOURNAL_ARTIFACT ? new URL(`file://${process.env.JOURNAL_ARTIFACT}/lib/index.mjs`) : new URL('../src/index.mjs', import.meta.url);
 const { createAchievementJournal } = await import(source);
+// Stand-in for DSH webServer admission: every browser login is its own owner Peer.
+const peerOf = req => {
+  const id = req.headers['x-fixture-peer'];
+  if (!id) return undefined;
+  return { id: id === 'browser' ? 'login-peer-123' : id, principal: { kind: { model: 'agent', 'api-operator': 'guest' }[id] ?? 'owner' } };
+};
 
 test('HTTP admission, input limits, preferences, conflict and immutable report provenance', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'achievement-http-')); let handler;
+  const dir = await mkdtemp(join(tmpdir(), 'achievement-http-')), routes = [];
   const ctx = { sessions: {}, logger: { warn() {} }, on: () => () => {},
-    webServer: { register(route) { handler = route.handler; return () => {}; } },
-    connection: { browserPeer: { id: 'browser' }, admit(req) {
-      if (!req.headers['x-fixture-peer']) return { rejection: 401 };
-      return { peer: { id: req.headers['x-fixture-peer'] } };
-    } },
+    webServer: { register(route) { routes.push(route); return () => {}; } },
   };
   const service = await createAchievementJournal(ctx, { statePath: join(dir, 'state.json'), collect: false, registerTools: false });
-  const server = createServer((req, res) => { void handler(req, res); });
+  const server = createServer((req, res) => { void routes[0].handler(req, res, peerOf(req)); });
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await service.dispose(); await rm(dir, { recursive: true, force: true }); });
   const base = `http://127.0.0.1:${server.address().port}/dsh-achievement-helper/api`;
   const request = (path, value, extra = {}) => fetch(base + path, { method: value === undefined ? 'GET' : 'POST',
     headers: { 'x-fixture-peer': 'browser', ...(value === undefined ? {} : { 'content-type': 'application/json' }), ...extra },
     ...(value === undefined ? {} : { body: JSON.stringify(value) }) });
+  assert.equal(routes.length, 2);
+  for (const route of routes) assert.equal(route.auth, 'required');
   assert.equal((await fetch(base + '/state')).status, 401);
-  assert.equal((await request('/state', undefined, { 'x-fixture-peer': 'model' })).status, 403);
+  for (const peer of ['model', 'api-operator']) assert.equal((await request('/state', undefined, { 'x-fixture-peer': peer })).status, 403);
+  for (const peer of ['login-peer-123', 'login-peer-456']) assert.equal((await request('/state', undefined, { 'x-fixture-peer': peer })).status, 200, 'Each separate browser login is an owner');
   assert.equal((await request('/preferences', { theme: 'cyber' }, { origin: 'https://other.invalid' })).status, 403);
   assert.equal((await request('/preferences', { theme: 'cyber' }, { 'sec-fetch-site': 'cross-site' })).status, 403);
   assert.equal((await request('/preferences', { theme: 'cyber' }, { 'content-type': 'text/plain' })).status, 415);

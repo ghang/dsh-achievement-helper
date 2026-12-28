@@ -14,7 +14,7 @@ import { servePortraitAsset } from './portrait-assets.mjs';
 
 // Keep the Cordis identity and storage namespace stable across the package rename.
 export const name = 'achievement-journal';
-export const inject = ['tools', 'sessions', 'webServer', 'connection', 'llm'];
+export const inject = ['tools', 'sessions', 'webServer', 'llm'];
 export const Config = z.object({
   statePath: z.string().default('').description('成就档案文件；留空使用当前 DSH_HOME 下的独立存储。'),
 });
@@ -316,11 +316,12 @@ export async function createAchievementJournal(ctx, config = {}) {
       execute: async (args, exec) => { const s = await mutate('report', args, context(exec)); return { revision: s.revision, award: s.awards.find(a => a.definitionId === args.definitionId) }; } });
   }
   if (config.registerHttp !== false) {
-    const handler = async (req, res) => {
+    // webServer authenticates the request and supplies its Peer. Every browser
+    // login has its own Peer id, so ownership is the principal, not an id match.
+    const handler = async (req, res, peer) => {
       try {
-        const admission = ctx.connection.admit(req);
-        if ('rejection' in admission) return json(res, admission.rejection, { error: '需要 DSH 浏览器登录。' });
-        if (admission.peer.id !== ctx.connection.browserPeer.id) return json(res, 403, { error: '仅当前浏览器用户可访问。' });
+        if (!peer) return json(res, 401, { error: '需要 DSH 浏览器登录。' });
+        if (peer.principal?.kind !== 'owner') return json(res, 403, { error: '仅当前浏览器用户可访问。' });
         // Rewrite only the admitted legacy prefix, preserving the raw suffix so
         // asset traversal checks and all body/owner/origin gates still apply.
         if (req.url === LEGACY_API || req.url.startsWith(LEGACY_API + '/') || req.url.startsWith(LEGACY_API + '?')) req.url = API + req.url.slice(LEGACY_API.length);
@@ -386,7 +387,7 @@ export async function createAchievementJournal(ctx, config = {}) {
         json(res, status, { error: COLLECTION_ERRORS[code] || (code.startsWith('GENERATION_') || code.startsWith('DEBUG_') || status < 500 ? e.message : '成就存储暂不可用，已保留原档案，请查看宿主日志。'), code: e.code ?? 'JOURNAL_UNAVAILABLE' });
       }
     };
-    for (const prefix of [API, LEGACY_API]) disposers.push(ctx.webServer.register({ kind: 'prefix', path: prefix, handler }));
+    for (const prefix of [API, LEGACY_API]) disposers.push(ctx.webServer.register({ kind: 'prefix', path: prefix, auth: 'required', handler }));
   }
   return { journal, collector, generation, debug, snapshot: state, catalog, mutate,
     async dispose() {

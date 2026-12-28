@@ -7,19 +7,27 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 const target=process.env.JOURNAL_ARTIFACT?new URL(`file://${process.env.JOURNAL_ARTIFACT}/lib/index.mjs`):new URL('../src/index.mjs',import.meta.url);
 const {createAchievementJournal}=await import(target);
+// Stand-in for DSH webServer admission: every browser login is its own owner Peer.
+const peerOf=req=>{
+  const id=req.headers['x-fixture-peer'];
+  if(!id)return undefined;
+  return {id:id==='browser'?'login-peer-123':id,principal:{kind:{model:'agent','api-operator':'guest'}[id]??'owner'}};
+};
 
 test('browser debug scope isolates all writes, refuses generation and never falls through after reset or exit',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'achievement-debug-http-')),file=join(dir,'journal.json');let handler,modelRequests=0;
+  const dir=await mkdtemp(join(tmpdir(),'achievement-debug-http-')),file=join(dir,'journal.json'),routes=[];let modelRequests=0;
   const ctx={sessions:{},logger:{warn(){}},on:()=>()=>{},llm:{prepareCall(){modelRequests++;throw new Error('No debug model calls');}},
-    webServer:{register(route){handler=route.handler;return()=>{};}},
-    connection:{browserPeer:{id:'browser'},admit(req){return req.headers['x-fixture-peer']==='browser'?{peer:{id:'browser'}}:{rejection:401};}}};
+    webServer:{register(route){routes.push(route);return()=>{};}}};
   const service=await createAchievementJournal(ctx,{statePath:file,collect:false,registerTools:false});
-  const server=createServer((req,res)=>void handler(req,res));server.listen(0,'127.0.0.1');await once(server,'listening');
+  const server=createServer((req,res)=>void routes[0].handler(req,res,peerOf(req)));server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await service.dispose();await rm(dir,{recursive:true,force:true});});
   const base=`http://127.0.0.1:${server.address().port}/dsh-achievement-helper/api`;
   const request=(path,body,token,extra={})=>fetch(base+path,{headers:{'x-fixture-peer':'browser',...(body===undefined?{}:{'content-type':'application/json'}),...(token?{'x-daj-debug':token}:{}),...extra},...(body===undefined?{}:{method:'POST',body:JSON.stringify(body)})});
   const initial=await(await request('/state')).json(),bytes=await readFile(file);assert.equal(initial.debug.active,false);
+  assert.equal(routes.length,2);for(const route of routes)assert.equal(route.auth,'required');
   assert.equal((await fetch(base+'/debug/start',{method:'POST'})).status,401);
+  for(const peer of ['model','api-operator'])assert.equal((await request('/debug/start',{},undefined,{'x-fixture-peer':peer})).status,403);
+  assert.equal((await request('/state',undefined,undefined,{'x-fixture-peer':'login-peer-123'})).status,200);
   assert.equal((await request('/debug/start',{},undefined,{origin:'https://other.invalid'})).status,403);
   assert.equal((await request('/debug/action',{requestId:'missing-scope',action:'draw',theme:'xianxia'})).status,409);
   const start=await(await request('/debug/start',{})).json();assert.ok(start.token);assert.equal(start.snapshot.debug.active,true);

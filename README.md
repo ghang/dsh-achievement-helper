@@ -91,26 +91,33 @@
 
 ## 安装与卸载
 
-当前源码版本为 **0.2.1**，修复 Windows 保存后误报失败与成就页遮挡标题栏的问题，详见[版本说明](docs/releases/0.2.1.md)。本地版本号不代表已经公开发布；请先核对 [GitHub Releases](https://github.com/ghang/dsh-achievement-helper/releases) 或 [npm 准确版本](https://www.npmjs.com/package/dsh-achievement-helper/v/0.2.1)。首次安装到 `web` profile：
+当前源码版本为 **0.3.0**，适配 DSH 0.3/0.4 并修复成就页请求在这些版本上全部返回 403 的问题，详见[版本说明](docs/releases/0.3.0.md)。本地版本号不代表已经公开发布；请先核对 [GitHub Releases](https://github.com/ghang/dsh-achievement-helper/releases) 或 [npm 准确版本](https://www.npmjs.com/package/dsh-achievement-helper/v/0.3.0)。
+
+| 插件版本 | DSH | Node |
+| --- | --- | --- |
+| 0.3.0 | `>=0.3.0-rc.1 <0.5.0-0`（开发基线 0.4.0-rc.1） | `^24.22.3 \|\| >=26.13.1` |
+| 0.2.2 | `>=0.2.1-rc.2 <0.3.0-0` | `^22.19.0 \|\| >=24.0.0` |
+
+首次安装到 `web` profile：
 
 ```sh
-dsh plugin --profile web add dsh-achievement-helper@0.2.1
+dsh plugin --profile web add dsh-achievement-helper@0.3.0
 ```
 
 也可下载 Release 中的预构建 tgz 后安装：
 
 ```sh
-dsh plugin --profile web add /absolute/path/dsh-achievement-helper-0.2.1.tgz
+dsh plugin --profile web add /absolute/path/dsh-achievement-helper-0.3.0.tgz
 ```
 
 包名从开发期的 `dsh-achievement-journal` 改为 `dsh-achievement-helper`。已有旧包时，在空闲回合停宿主并备份插件专属存储，先移除旧包再装新包，保留原存储；不要同时启用两个包。新包沿用旧Cordis身份、存储目录、浏览器重试键和四项模型工具，旧HTTP入口兼容到新入口。
 
 ```sh
 dsh plugin --profile web remove dsh-achievement-journal
-dsh plugin --profile web add /absolute/path/dsh-achievement-helper-0.2.1.tgz
+dsh plugin --profile web add /absolute/path/dsh-achievement-helper-0.3.0.tgz
 ```
 
-插件榜收录单独办理；发布步骤见[RELEASING](docs/RELEASING.md)，最新修复说明见[0.2.1](docs/releases/0.2.1.md)，首版说明见[0.2.0](docs/releases/0.2.0.md)。卸载：
+插件榜收录单独办理；发布步骤见[RELEASING](docs/RELEASING.md)，最新版本说明见[0.3.0](docs/releases/0.3.0.md)，首版说明见[0.2.0](docs/releases/0.2.0.md)。卸载：
 
 ```sh
 dsh plugin --profile web remove dsh-achievement-helper
@@ -120,6 +127,6 @@ dsh plugin --profile web remove dsh-achievement-helper
 
 ## 开发与验证
 
-使用 Node 22.19 或 24+。`node scripts/install-dev.mjs` 使用空配置和官方源安装锁定开发依赖，`npm test` 验证领域、采集、工具与 HTTP 集成；`npm run build` 干净构建；`npm run check:package` 完整验证源码、构建及实际 tgz 的关键集成。不要在指向运行 profile 的依赖软链上执行安装或构建。
+使用 Node 24.22.3+（24.x）或 26.13.1+，开发依赖锁定 DSH 0.4.0-rc.1 与 React 19.3.1。`node scripts/install-dev.mjs` 使用空配置和官方源安装锁定开发依赖，`npm test` 验证领域、采集、工具与 HTTP 集成；`npm run build` 干净构建；`npm run check:package` 完整验证源码、构建及实际 tgz 的关键集成。不要在指向运行 profile 的依赖软链上执行安装或构建。
 
 测试只使用合成记录和本机假上游。源码测试与真实宿主安装、浏览器验证分开留证；本地候选不等于公开发行或收费模型质量验收。

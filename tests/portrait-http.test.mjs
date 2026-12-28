@@ -8,9 +8,16 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { themes, styles, prefix, tinyWebP, manifestFor, writeFixtureAssets } from './portrait-fixtures.mjs';
 
+// Stand-in for DSH webServer admission: every browser login is its own owner Peer.
+const peerOf = req => {
+  const id = req.headers['x-fixture-peer'];
+  if (!id) return undefined;
+  return { id: id === 'browser' ? 'login-peer-123' : id, principal: { kind: { model: 'agent', 'api-operator': 'guest' }[id] ?? 'owner' } };
+};
+
 async function fixture(t) {
   const directory = await mkdtemp(join(tmpdir(), 'portrait-auth-http-')), lib = join(directory, 'lib');
-  let service, server, handler; let providerCalls = 0;
+  const routes = []; let service, server; let providerCalls = 0;
   t.after(async () => { if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } await service?.dispose(); await rm(directory, { recursive: true, force: true }); });
   await mkdir(lib);
   const codeDir = process.env.JOURNAL_ARTIFACT ? join(process.env.JOURNAL_ARTIFACT, 'lib') : fileURLToPath(new URL('../src/', import.meta.url));
@@ -21,12 +28,12 @@ async function fixture(t) {
   const { createAchievementJournal } = await import(pathToFileURL(join(lib, 'index.mjs')));
   const ctx = { sessions: { get() {} }, on: () => () => {}, logger: { warn() {} },
     llm: { listProviders: () => [], prepareCall() { providerCalls++; assert.fail('Serving an image must not call a model'); } },
-    webServer: { register(route) { handler = route.handler; return () => {}; } },
-    connection: { browserPeer: { id: 'browser' }, admit(req) { const id = req.headers['x-fixture-peer']; return id ? { peer: { id } } : { rejection: 401 }; } },
+    webServer: { register(route) { routes.push(route); return () => {}; } },
   };
   const statePath = join(directory, 'journal.json');
   service = await createAchievementJournal(ctx, { statePath, collect: false, registerTools: false });
-  server = createServer((req, res) => { void handler(req, res); }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  assert.equal(routes.length, 2); for (const route of routes) assert.equal(route.auth, 'required');
+  server = createServer((req, res) => { void routes[0].handler(req, res, peerOf(req)); }); server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const address = `http://127.0.0.1:${server.address().port}`;
   return { directory, assetsDir, manifest, statePath, address, service, providerCalls: () => providerCalls,
     async get(style, theme, options = {}) { return fetch(address + manifest.styles[style].themes[theme].url, { ...options, headers: { 'x-fixture-peer': 'browser', ...options.headers } }); },
@@ -40,6 +47,7 @@ test('real index admits browser ownership before GET, HEAD or conditional image 
   assert.equal((await fetch(url)).status, 401);
   assert.equal((await fetch(url, { headers: { 'x-fixture-peer': 'model' } })).status, 403);
   assert.equal((await fetch(url, { method: 'HEAD', headers: { 'x-fixture-peer': 'api-operator' } })).status, 403);
+  assert.equal((await fetch(url, { headers: { 'x-fixture-peer': 'login-peer-123' } })).status, 200);
   const image = await f.get('flat', 'xianxia'); assert.equal(image.status, 200); assert.deepEqual(Buffer.from(await image.arrayBuffer()), tinyWebP('flat', 'xianxia'));
   assert.equal(image.headers.get('content-type'), 'image/webp'); assert.match(image.headers.get('cache-control'), /^private,.*immutable/); assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
   const deniedCache = await fetch(url, { headers: { 'if-none-match': image.headers.get('etag') } }); assert.equal(deniedCache.status, 401);

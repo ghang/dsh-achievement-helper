@@ -10,7 +10,7 @@ const text = value => typeof value === 'string' && value.length > 0;
 const absolute = value => text(value) && (value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || /^\\\\/.test(value));
 
 /**
- * Read-only bridge for DSH 0.2.1-rc.2. No raw message, file, skill, command or
+ * Read-only bridge for DSH 0.3/0.4. No raw message, file, skill, command or
  * provider text is retained in the journal. Coverage starts at a fresh turn
  * observed after start(); attaching to a running turn never reconstructs it.
  *

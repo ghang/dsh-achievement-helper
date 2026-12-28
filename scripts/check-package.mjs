@@ -45,6 +45,11 @@ const tests = run(process.execPath, ['--test', '--test-reporter=tap', ...testFil
 await writeFile(join(out, 'source-tests.tap'), tests);
 assert.match(tests, /# fail 0/); assert.match(tests, /# skipped 0/);
 run(process.execPath, ['scripts/build.mjs']);
+// Use the host's own evaluator, which counts prereleases, so the declared range
+// is checked the way DSH applies it when the plugin is installed or loaded.
+const { evaluatePluginCompatibility } = await import('@deepseek-ai/dsh-app-boot');
+for (const version of ['0.3.0-rc.1', '0.3.0-rc.3', '0.4.0-rc.1', '0.4.0']) assert.equal(evaluatePluginCompatibility(manifest, {}, version), undefined, `engines.dsh must accept DSH ${version}`);
+for (const version of ['0.1.0', '0.2.1-rc.2', '0.2.2-rc.5', '0.5.0-rc.1', '0.5.0']) assert.ok(evaluatePluginCompatibility(manifest, {}, version)?.requirements['engines.dsh'], `engines.dsh must reject DSH ${version}`);
 const emptyUser = join(out, 'empty-user.npmrc'), emptyGlobal = join(out, 'empty-global.npmrc');
 await writeFile(emptyUser, ''); await writeFile(emptyGlobal, '');
 const staging = await mkdtemp(join(out, 'packing-'));
@@ -52,8 +57,9 @@ const pack = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--pac
   '--cache', join(out, 'npm-cache'), '--userconfig', emptyUser, '--globalconfig', emptyGlobal, '--registry=https://registry.npmjs.org/']))[0];
 const archive = join(staging, pack.filename);
 const portraitFiles = PORTRAIT_STYLE_IDS.flatMap(style => THEME_IDS.map(theme => `lib/assets/portraits/${style}/${theme}.webp`));
-const extraFiles = new Set([...portraitFiles, ...README_SCREENSHOT_PATHS, 'docs/images/README.md', 'lib/portrait-manifest.json', 'lib/client.css', 'docs/releases/0.2.1.md', `docs/releases/${manifest.version}.md`]);
-assert.ok(pack.files.every(file => extraFiles.has(file.path) || /^(package.json|README.md|LICENSE|CHANGELOG.md|cordis.patch.yml|lib\/[^/]+\.(?:mjs|js)|docs\/(?:RELEASING\.md|market-entry\.yml|releases\/0\.2\.0\.md))$/.test(file.path)), 'Unexpected packaged files');
+const extraFiles = new Set([...portraitFiles, ...README_SCREENSHOT_PATHS, 'docs/images/README.md', 'lib/portrait-manifest.json', 'lib/client.css']);
+assert.ok(pack.files.every(file => extraFiles.has(file.path) || /^(package.json|README.md|LICENSE|CHANGELOG.md|cordis.patch.yml|lib\/[^/]+\.(?:mjs|js)|docs\/(?:RELEASING\.md|market-entry\.yml|releases\/\d+\.\d+\.\d+\.md))$/.test(file.path)), 'Unexpected packaged files');
+assert.ok(pack.files.some(file => file.path === `docs/releases/${manifest.version}.md`), 'The package must include its own release notes');
 await auditFiles(root, pack.files.map(file => file.path));
 assert.deepEqual(pack.files.filter(file => file.path.endsWith('.webp')).map(file => file.path).sort(), [...portraitFiles].sort(), 'The tgz must contain exactly the twenty reviewed flat/pixel portrait sheets');
 let totalPortraitBytes = 0;

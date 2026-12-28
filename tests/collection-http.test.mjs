@@ -7,19 +7,27 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 const root = process.env.JOURNAL_ARTIFACT ? new URL(`file://${process.env.JOURNAL_ARTIFACT}/lib/index.mjs`) : new URL('../src/index.mjs', import.meta.url);
 const { createAchievementJournal } = await import(root);
+// Stand-in for DSH webServer admission: every browser login is its own owner Peer.
+const peerOf = req => {
+  const id = req.headers['x-fixture-peer'];
+  if (!id) return undefined;
+  return { id: id === 'browser' ? 'login-peer-123' : id, principal: { kind: { model: 'agent', 'api-operator': 'guest' }[id] ?? 'owner' } };
+};
 
 test('authenticated collection flow preserves points across duplicate draws, validates custom art and equips owned cards', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'achievement-collection-http-')); let handler;
+  const dir = await mkdtemp(join(tmpdir(), 'achievement-collection-http-')), routes = [];
   const ctx = { sessions: {}, logger: { warn() {} }, on: () => () => {},
-    webServer: { register(route) { handler=route.handler;return()=>{}; } },
-    connection: { browserPeer: { id:'browser' }, admit(req) {return req.headers['x-fixture-peer']==='browser'?{peer:{id:'browser'}}:{rejection:401};} },
+    webServer: { register(route) { routes.push(route);return()=>{}; } },
   };
   const service=await createAchievementJournal(ctx,{statePath:join(dir,'state.json'),collect:false,registerTools:false});
-  const server=createServer((req,res)=>void handler(req,res));server.listen(0,'127.0.0.1');await once(server,'listening');
+  const server=createServer((req,res)=>void routes[0].handler(req,res,peerOf(req)));server.listen(0,'127.0.0.1');await once(server,'listening');
   t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r));await service.dispose();await rm(dir,{recursive:true,force:true});});
   const base=`http://127.0.0.1:${server.address().port}/dsh-achievement-helper/api`;
   const post=(path,body,headers={})=>fetch(base+path,{method:'POST',headers:{'content-type':'application/json','x-fixture-peer':'browser',...headers},body:JSON.stringify(body)});
+  assert.equal(routes.length,2);for(const route of routes)assert.equal(route.auth,'required');
   assert.equal((await fetch(base+'/draw',{method:'POST'})).status,401);
+  for(const peer of ['model','api-operator'])assert.equal((await post('/draw',{requestId:'not-owner',theme:'xianxia'},{'x-fixture-peer':peer})).status,403);
+  assert.equal((await fetch(base+'/state',{headers:{'x-fixture-peer':'login-peer-123'}})).status,200);
   assert.equal((await post('/preferences',{theme:'xianxia'})).status,200);
   assert.equal((await post('/draw',{requestId:'cross-site',theme:'xianxia'},{origin:'https://other.invalid'})).status,403);
   assert.equal((await post('/draw',{requestId:'no-points',theme:'xianxia'})).status,409);
